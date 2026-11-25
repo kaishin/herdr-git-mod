@@ -262,6 +262,7 @@ export default class Git extends View {
   }
   select(item, kind, cx) {
     if (kind === "commit") this.checkCodewalker(cx);
+    if (!this.busy) this.pending = null;
     this.selected = { item, kind };
     this.detail = null;
     this.detailError = null;
@@ -294,12 +295,14 @@ export default class Git extends View {
     }
     this.pending = { action, snapshot: data, client: this.client, where: contextKey(this.where) };
     this.notice = null;
+    // Fast-forward pull is bounded and revalidated by mutate; no extra approval.
+    if (action.kind === "pull") { this.perform(cx); return; }
     cx.notify();
   }
   perform(cx) {
     const pending = this.pending;
     if (!pending || this.busy || pending.where !== contextKey(this.where)) return;
-    // Bind all async work to the confirmed checkout, not whatever becomes focused later.
+    // Bind all async work to the requested checkout, not whatever becomes focused later.
     this.busy = true;
     this.error = null;
     this.operationError = null;
@@ -508,7 +511,8 @@ export default class Git extends View {
           return e.child(button("open-diff", "View diff", cx => this.openCommitDiff(selected.item, cx), { small: true, enabled: !problem, tooltip: problem || "Open this commit's diff in Codewalker, beside the current pane" }));
         })
         .when(!pr, e => e.child(button("copy-hash", this.copied === selected.item.hash ? "Copied" : "Copy ID", cx => { cx.write_to_clipboard(selected.item.hash); this.copied = selected.item.hash; cx.notify(); }, { small: true, tooltip: `Copy ${selected.item.hash}` })))
-        .child(button("close-detail", "", cx => { this.selected = null; this.detail = null; this.detailEpoch++; cx.notify(); }, { small: true, ghost: true, icon: "x", tooltip: "Close details" })))
+        .child(button("close-detail", "", cx => { if (!this.busy && this.pending?.action.kind === "pr") this.pending = null; this.selected = null; this.detail = null; this.detailEpoch++; cx.notify(); }, { small: true, ghost: true, icon: "x", tooltip: "Close details" })))
+      .when(this.pending?.action.kind === "pr", e => e.child(this.confirmation()))
       .child(v_flex().id(`git-detail-${pr ? selected.item.number : selected.item.hash}`).flex_1().min_h(0).overflow_y_scrollbar().px(14).pt(12).pb(16).gap(14)
         .when(this.detailLoading && pr, e => e.child(secondary("Loading details…")))
         .when(Boolean(this.detailError), e => e.child(div().text_size(12).text_color(t.blocked).child(this.detailError)))
@@ -646,17 +650,16 @@ export default class Git extends View {
   }
   confirmation() {
     const { action, snapshot } = this.pending;
-    const title = action.kind === "push" ? `${snapshot.upstream ? "Push" : "Publish"} ${snapshot.branch}?` : action.kind === "pull" ? `Pull into ${snapshot.branch}?` : action.kind === "pr" ? `Check out PR #${action.pr.number}?` : `Switch to ${action.branch.name}?`;
-    const explanation = action.kind === "push" ? `Destination: ${action.remote} → ${action.target.replace(/^refs\/heads\//, "")}. No force push.`
-      : action.kind === "pull" ? `From ${snapshot.upstream}. Fast-forward only; local changes are never stashed automatically.`
-      : "This changes the current checkout for every terminal using it. Commit or stash local changes first.";
-    return v_flex().flex_none().px(14).pt(12).pb(14).gap(12).bg(theme().surface).border_t(1).border_color(theme().border)
-      .child(v_flex().gap(4)
-        .child(div().font_semibold().text_size(13).child(title))
-        .child(div().text_size(12).text_color(theme().muted).child(explanation))
-        .child(secondary(`${snapshot.root}${this.where.on ? ` · ${this.where.on}` : ""}`)))
-      .child(h_flex().gap(8).justify_end().child(button("cancel-action", "Cancel", cx => { this.pending = null; cx.notify(); }, { enabled: !this.busy }))
-        .child(button("confirm-action", this.busy ? "Working…" : "Confirm", cx => this.perform(cx), { primary: true, enabled: !this.busy })));
+    const title = action.kind === "push" ? `${snapshot.upstream ? "Push" : "Publish"} ${snapshot.branch}?` : action.kind === "pr" ? `Check out PR #${action.pr.number}?` : `Switch to ${action.branch.name}?`;
+    const explanation = action.kind === "push" ? `${action.remote} → ${action.target.replace(/^refs\/heads\//, "")} · No force push.`
+      : "Changes the checkout for all terminals. Local changes are refused.";
+    const label = action.kind === "push" ? (snapshot.upstream ? "Push" : "Publish") : action.kind === "pr" ? "Check out" : "Switch";
+    return v_flex().flex_none().min_w(0).px(14).py(8).gap(4).bg(theme().surface).border_b(1).border_color(theme().border)
+      .child(h_flex().min_w(0).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12).tooltip(title).child(title))
+        .child(button("cancel-action", "Cancel", cx => { this.pending = null; cx.notify(); }, { small: true, enabled: !this.busy }))
+        .child(button("confirm-action", this.busy ? "Working…" : label, cx => this.perform(cx), { small: true, primary: true, enabled: !this.busy })))
+      .child(div().min_w(0).text_size(11).text_color(theme().muted).child(explanation));
   }
   // The list, and the details beside it (760px+) or below it, split by a draggable divider.
   // Beside, the list keeps a sidebar's width and the details take the rest, as in any
@@ -787,6 +790,7 @@ export default class Git extends View {
         .when(Boolean(data?.branch), e => e.child(data.upstream
           ? button("push", data.ahead ? String(data.ahead) : "", cx => this.ask({ kind: "push" }, cx), { icon: "push", enabled: canSync && data.remotes.length > 0, tooltip: data.ahead ? `Push ${data.ahead} outgoing ${data.ahead === 1 ? "commit" : "commits"} to ${data.upstream}` : `Push to ${data.upstream}` })
           : button("push", "Publish", cx => this.ask({ kind: "push" }, cx), { icon: "push", enabled: canSync && data.remotes.length > 0, tooltip: data.remotes.length ? "Publish branch and set its upstream" : "Add a remote before publishing" }))))
+      .when(Boolean(this.pending) && ["push", "branch"].includes(this.pending.action.kind), e => e.child(this.confirmation()))
       .when(this.mode === "prs" && data?.remotes.length > 1, e => e.child(this.prRemotes()))
       .when(showFilter && width < PR_FILTER_INLINE, e => e.child(bar(40).child(this.prFilter())))
       .when(Boolean(error), e => e.child(h_flex().flex_none().px(14).py(7).gap(8).items_start().bg(tint(t.blocked, "1a")).border_b(1).border_color(t.border)
@@ -794,7 +798,6 @@ export default class Git extends View {
         .child(button("dismiss-error", "", cx => { this.operationError = null; this.error = null; cx.notify(); }, { small: true, ghost: true, icon: "x", tooltip: "Dismiss" }))))
       .when(Boolean(this.notice), e => e.child(div().flex_none().px(14).py(7).text_size(11).text_color(t.ansi2).border_b(1).border_color(t.border).child(this.notice)))
       .child(this.body(wide))
-      .when(Boolean(this.pending), e => e.child(this.confirmation()))
       .child(h_flex().h(26).flex_none().px(14).gap(8).items_center().border_t(1).border_color(t.border).text_size(11)
         .child(div().size(6).flex_none().rounded_full().bg(error ? t.blocked : this.loading || this.busy ? t.working : t.idle))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.busy ? "Git operation in progress…" : this.loading && !data ? "Reading repository…" : `${sync}${data?.upstream ? ` · ${data.ahead} ahead · ${data.behind} behind` : data ? " · not published" : ""}${this.where.on ? ` · ${this.where.on}` : ""}`))

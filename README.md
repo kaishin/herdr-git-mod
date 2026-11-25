@@ -40,7 +40,7 @@ Herdr mods are trusted code, not sandboxed. This mod:
 - **Runs programs:** `git` and `gh`, through Herdr's `exec`, with argument lists and no shell. Git hooks and credential helpers can run as Git normally runs them.
 - **Reaches the network:** `gh` contacts the configured GitHub host to read PRs and their comments (`gh api graphql`, read-only queries). Pull, push and PR checkout contact the configured Git remotes. Links open in the browser only on a click.
 - **Reads outside its folder:** the checkout's Git metadata, and `mods/Codewalker/main.js` and `backend.py` in the app home (only to detect Codewalker; it never runs or installs it).
-- **Writes:** only through a Git operation you confirm: branch switch, PR checkout, pull or push. It stores no tokens and no files. The toolbar copy adds its dock child to the shared `workspace.panels` list.
+- **Writes:** only through a Git operation you request. Pull runs on one click; branch switch, PR checkout and push ask for confirmation. It stores no tokens and no files. The toolbar copy adds its dock child to the shared `workspace.panels` list.
 - **Changes the window:** View diff splits a pane. The toolbar button shows or hides its docked panel, or opens a window overlay. Expand hides the panel's neighbors in its row and resizes the panel, then Restore undoes exactly that. These are the same layout clicks as dragging or hiding by hand, never layout file edits. The expansion is recorded in the shared `workspace.expanded.v1` value. It never changes layouts, settings or keys, and it launches no agents.
 
 ## Install
@@ -139,7 +139,7 @@ The expansion is kept per layout and survives a restart. It is restored on its o
 
 ## Write safety
 
-Every checkout, pull and push asks for confirmation and names its checkout. On Confirm, the panel checks HEAD, branch, upstream and target again before it writes. Checkout and pull refuse local changes. Nothing is automatically stashed, reset, rebased or forced. Git also refuses occupied worktrees and conflicting updates.
+Pull runs on one click, without a confirmation. Push/Publish and branch switches confirm directly below the branch row; PR checkout confirms below its detail header. Confirmations show the target and action buttons on one compact row, with a short explanation below; no checkout path. Before any write, the panel checks HEAD, branch, upstream and target again. Checkout and pull refuse local changes. Nothing is automatically stashed, reset, rebased or forced. Git also refuses occupied worktrees and conflicting updates.
 
 Git has no transaction that spans the check and an external checkout process. Another terminal can still change the checkout after the check; Git's own locks and refusal rules are the final guard. A timeout or transport failure can leave a partial result, so inspect the repository before you retry. Writes are never retried automatically.
 

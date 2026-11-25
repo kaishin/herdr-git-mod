@@ -65,6 +65,7 @@ PREVIEW_STATE = {
     "history": 'this.codewalker=true; this.selected={kind:"commit",item:commits[0]}; this.detail={...commits[0],email:"alex@example.invalid",committer:"Alex",committerTime:commits[0].time,body:"Keep repository operations attached to the checkout that was confirmed, even when focus moves to another terminal.",bodyTruncated:false,files:[{path:"mods/Git/main.js",status:"M",additions:184,deletions:69,binary:false},{path:"mods/Git/model.js",status:"M",additions:3,deletions:1,binary:false},{path:"tests/git.test.mjs",status:"A",additions:41,deletions:0,binary:false},{path:"docs/history.png",status:"M",additions:null,deletions:null,binary:true}],totalFiles:4,additions:228,deletions:70};',
     "prs": 'this.data.remotes.push("upstream");this.data.remoteUrls.upstream="git@github.com:team/synthetic.git";this.selected={kind:"pr",item:prs[0]}; this.detail={...prs[0],body:"Keep repository operations attached to the checkout that was confirmed.\\n\\n- Refuse local changes before switching.\\n- Reject a stale HEAD.",bodyTruncated:false,changedFiles:3,additions:42,deletions:8,checksList:[{name:"Unit tests",state:"SUCCESS",url:"https://github.com/example/synthetic"},{name:"Native UI",state:"SUCCESS",url:"https://github.com/example/synthetic"}]};this.comments={number:43,truncated:false,items:[{kind:"thread",author:"sam",bot:false,body:"This should **revalidate** the head before the switch.",createdAt:new Date(Date.now()-5400000).toISOString(),url:"https://github.com/example/synthetic/pull/43#discussion_r1",anchor:"mods/Git/client.js:88-92",resolved:false,outdated:false,replies:[{author:"alex",bot:false,body:"Done in the next commit.",createdAt:new Date(Date.now()-3600000).toISOString(),url:""}]},{kind:"review",author:"river",bot:false,body:"",state:"APPROVED",createdAt:new Date(Date.now()-7200000).toISOString(),url:"https://github.com/example/synthetic/pull/43#pullrequestreview-1"},{kind:"comment",author:"ci-reporter",bot:true,body:"Synthetic coverage report: 82%.",createdAt:new Date(Date.now()-86400000).toISOString(),url:""}]};',
     "branches": "",
+    "push": 'this.pending={action:{kind:"push",remote:"origin",target:"refs/heads/main"},snapshot:this.data};',
 }
 
 
@@ -82,7 +83,7 @@ def write_fixture(destination, mode, width, extra="", eager=False, height=720):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--preview", choices=["history", "prs", "branches"])
+    parser.add_argument("--preview", choices=["history", "prs", "branches", "push"])
     parser.add_argument("--size", default="1100x720", help="preview window WIDTHxHEIGHT")
     parser.add_argument("--clean-preview", action="store_true")
     args = parser.parse_args()
@@ -94,7 +95,7 @@ def main():
         if PREVIEW.exists() and not (PREVIEW / ".development-fixture").exists():
             raise SystemExit(f"Refusing to overwrite {PREVIEW}")
         width, height = (int(n) for n in args.size.split("x"))
-        write_fixture(PREVIEW, args.preview, width, PREVIEW_STATE[args.preview], height=height)
+        write_fixture(PREVIEW, "history" if args.preview == "push" else args.preview, width, PREVIEW_STATE[args.preview], height=height)
         (PREVIEW / ".development-fixture").write_text(str(ROOT))
         subprocess.run(["herdr-app", "check", str(PREVIEW)], check=True)
         subprocess.run(["herdr-app", "do", "mod.open", "--name", PREVIEW.name], check=True)
@@ -110,6 +111,9 @@ def main():
             ("prs", 1100, 'this.selected={kind:"pr",item:prs[0]}; this.detail={...prs[0],body:"Synthetic **PR description**.",changedFiles:3,additions:42,deletions:8,checksList:[{name:"Unit tests",state:"SUCCESS",url:"https://github.com/example/synthetic"}]};this.comments={number:43,truncated:false,items:[{kind:"thread",author:"sam",bot:false,body:"This should **revalidate** the head before the switch.",createdAt:new Date(Date.now()-5400000).toISOString(),url:"https://github.com/example/synthetic/pull/43#discussion_r1",anchor:"mods/Git/client.js:88-92",resolved:false,outdated:false,replies:[{author:"alex",bot:false,body:"Done in the next commit.",createdAt:new Date(Date.now()-3600000).toISOString(),url:""}]},{kind:"review",author:"river",bot:false,body:"",state:"APPROVED",createdAt:new Date(Date.now()-7200000).toISOString(),url:"https://github.com/example/synthetic/pull/43#pullrequestreview-1"},{kind:"comment",author:"ci-reporter",bot:true,body:"Synthetic coverage report: 82%.",createdAt:new Date(Date.now()-86400000).toISOString(),url:""}]};'),
             ("prs", 368, 'this.selected={kind:"pr",item:prs[1]}; this.detail={...prs[1],body:"",changedFiles:1,additions:1,deletions:0,checksList:[]}; this.comments={number:44,error:"HTTP 502"};'),
             ("branches", 280, ""),
+            ("history", 368, 'const savedPerform=this.perform;let calls=0;this.perform=()=>{calls++;if(this.pending.snapshot!==this.data||this.pending.client!==this.client)throw Error("Pull lost its checkout snapshot");};this.ask({kind:"pull"},cx);if(calls!==1)throw Error("Pull must run directly");this.pending=null;this.ask({kind:"push"},cx);if(calls!==1||this.pending?.action.kind!=="push")throw Error("Push must wait for approval");this.pending=null;this.busy=true;this.ask({kind:"pull"},cx);if(calls!==1||this.pending)throw Error("Busy pull must be ignored");this.busy=false;this.perform=savedPerform;'),
+            ("prs", 368, 'this.selected={kind:"pr",item:prs[0]};this.pending={action:{kind:"pr",pr:prs[0]},snapshot:this.data};'),
+            ("branches", 280, 'this.pending={action:{kind:"branch",branch:this.data.branches[1]},snapshot:this.data};'),
             ("history", 368, 'this.pending={action:{kind:"push",remote:"origin",target:"refs/heads/main"},snapshot:this.data};'),
             ("history", 1100, 'this.codewalker=false; this.selected={kind:"commit",item:commits[1]};'),
             ("history", 1100, 'this.codewalker=true; this.selected={kind:"commit",item:commits[1]};'),
@@ -122,7 +126,10 @@ def main():
             for eager in (False, True):
                 write_fixture(destination, mode, width, extra, eager)
                 result = subprocess.run(["herdr-app", "check", str(destination), "--print-spec"], capture_output=True, text=True)
-                if result.returncode or "WARN" in result.stderr:
+                # Newer hosts report disposed fixture timers at shutdown; this is
+                # not a render warning. Keep all other warnings fatal.
+                warnings = "\n".join(line for line in result.stderr.splitlines() if "scheduler: a reload stranded script tasks" not in line)
+                if result.returncode or "WARN" in warnings:
                     raise SystemExit(result.stdout + result.stderr)
                 if not eager:
                     virtual = next(line for line in result.stdout.splitlines() if "v_virtual_list " in line)
@@ -144,6 +151,15 @@ def main():
                     assert 'Button "open-diff"' in result.stdout, "View diff must be offered for a commit"
                 lines = result.stdout.splitlines()
                 at = lambda name: next((i for i, line in enumerate(lines) if f'Button "{name}"' in line), None)
+                if "this.pending={action:" in extra:
+                    assert at("confirm-action") is not None, "Writes other than pull must ask"
+                    assert 'text "/synthetic/git-panel"' not in result.stdout, "Confirmation must not print the checkout path"
+                    assert '.h[Number(22.0)]' in lines[at("confirm-action")], "Confirmation uses compact controls"
+                    if 'kind:"pr"' in extra:
+                        assert at("checkout-pr") < at("confirm-action"), "PR confirmation follows its detail actions"
+                        assert next(i for i, line in enumerate(lines) if 'git-detail-43' in line) > at("confirm-action"), "PR confirmation precedes detail content"
+                    elif not eager:
+                        assert at("confirm-action") < next(i for i, line in enumerate(lines) if 'v_virtual_list ' in line or 'path stroke' in line), "Confirmation precedes the list, not below the panel"
                 if "gitlab.com" in extra:
                     assert at("open-github") is None, "No GitHub button without a GitHub remote"
                     assert at("mode-history") is None and at("mode-prs") is None, "No History/Pull requests toggle without pull requests"
