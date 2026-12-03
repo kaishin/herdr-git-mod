@@ -7,7 +7,7 @@ export class GitClient {
     let result;
     try { result = await this.raw(program, args); }
     catch (error) { throw new Error(`${program} could not finish: ${error.message || error}`); }
-    if (result.code !== 0) throw new Error((result.stderr || result.stdout || `${program} exited ${result.code}`).trim().slice(0, 1800));
+    if (result.code !== 0) throw new Error(result.stderr || result.stdout || `${program} exited ${result.code}`);
     return result.stdout;
   }
   git(args) { return this.command("git", [...READ, ...args]); }

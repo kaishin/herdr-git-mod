@@ -85,6 +85,7 @@ Or use `content: {"mod":"Git"}` in a personal layout, or open a pane with `pane.
 |---|---|
 | `folder`, `on`, `pane` | Pin a checkout, its machine, and the pane a commit diff opens beside. Omit to follow focus. |
 | `framed: true` | Omit the outer card border when the host already frames the pane. |
+| `bare: true` | Let the layout draw the panel background and frame. With `toolbar: true`, omit the line below the toolbar block. |
 | `toolbar: true` | Render only the Git entry button. Without `dock`, it opens a standalone window. |
 | `dock: {panel, stack, child}` | Host node IDs for a docked panel. Put the same prop on the toolbar copy and the panel copy. No layout names or IDs are hardcoded. |
 

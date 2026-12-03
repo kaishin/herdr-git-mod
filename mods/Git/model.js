@@ -135,13 +135,13 @@ export function actionArgs(action, snapshot) {
 // Turns a gh failure into one cause the person can act on. Order matters: gh's
 // "not a GitHub host" message also mentions `gh auth login`.
 export function prProblem(message, remotes, machine) {
-  const text = String(message || "").trim(), where = machine ? `on ${machine}` : "on this computer";
-  if (!remotes?.length || /no git remotes found/i.test(text)) return { kind: "no-remote", title: "This checkout has no remote", detail: "Pull requests come from GitHub. Add a GitHub remote, then refresh.", command: "git remote add origin <GitHub URL>", copy: "git remote add origin " };
-  if (/none of the git remotes|known GitHub host/i.test(text)) return { kind: "not-github", title: "No GitHub remote", detail: `Remotes: ${remotes.join(", ")}. None points to GitHub, so there are no pull requests to show.` };
-  if (/set-default|determine base repo|multiple remotes/i.test(text)) return { kind: "no-default", title: "Choose the repository for pull requests", detail: "This checkout has more than one GitHub remote. Set a default, then retry.", command: "gh repo set-default", retry: true };
-  if (/gh auth login|not logged in|authentication required|HTTP 401|bad credentials/i.test(text)) return { kind: "auth", title: "Sign in to GitHub CLI", detail: `GitHub CLI has no session ${where}. Sign in, then retry.`, command: "gh auth login", retry: true };
-  if (/^gh could not finish:.*(not found|ENOENT|no such file|cannot find)/i.test(text)) return { kind: "no-gh", title: "GitHub CLI is not installed", detail: `Pull requests are read with gh. Install it ${where}, sign in with gh auth login, then retry.`, retry: true };
-  return { kind: "other", title: "Couldn’t load pull requests", detail: "GitHub CLI returned this error:", raw: text || "No details.", retry: true };
+  const raw = String(message || ""), text = raw.trim(), where = machine ? `on ${machine}` : "on this computer";
+  if (!remotes?.length || /no git remotes found/i.test(text)) return { raw, kind: "no-remote", title: "This checkout has no remote", detail: "Pull requests come from GitHub. Add a GitHub remote, then refresh.", command: "git remote add origin <GitHub URL>", copy: "git remote add origin " };
+  if (/none of the git remotes|known GitHub host/i.test(text)) return { raw, kind: "not-github", title: "No GitHub remote", detail: `Remotes: ${remotes.join(", ")}. None points to GitHub, so there are no pull requests to show.` };
+  if (/set-default|determine base repo|multiple remotes/i.test(text)) return { raw, kind: "no-default", title: "Choose the repository for pull requests", detail: "This checkout has more than one GitHub remote. Set a default, then retry.", command: "gh repo set-default", retry: true };
+  if (/gh auth login|not logged in|authentication required|HTTP 401|bad credentials/i.test(text)) return { raw, kind: "auth", title: "Sign in to GitHub CLI", detail: `GitHub CLI has no session ${where}. Sign in, then retry.`, command: "gh auth login", retry: true };
+  if (/^gh could not finish:.*(not found|ENOENT|no such file|cannot find)/i.test(text)) return { raw, kind: "no-gh", title: "GitHub CLI is not installed", detail: `Pull requests are read with gh. Install it ${where}, sign in with gh auth login, then retry.`, retry: true };
+  return { raw, kind: "other", title: "Couldn’t load pull requests", detail: "GitHub CLI returned this error:", retry: true };
 }
 
 // `git show -s` with unit-separated fields; the raw message (%B) is last so it may contain anything.

@@ -17,7 +17,7 @@ PREVIEW = HOME / "mods/Git-Development-Preview"
 FIXTURE = '''import Git from "./view.js";
 import { v_flex } from "gpui-base";
 import { layoutLanes } from "./lanes.js";
-import { slimPR } from "./model.js";
+import { slimPR, prProblem } from "./model.js";
 const hash = n => String(n).repeat(40);
 const commits = [
   {hash:hash(1),parents:[hash(2),hash(3)],subject:"Merge pull request #42: preserve branch context",author:"Alex",time:Date.now()/1000-1800,refs:["HEAD -> refs/heads/main","refs/remotes/origin/main"]},
@@ -81,6 +81,46 @@ def write_fixture(destination, mode, width, extra="", eager=False, height=720):
     (destination / "main.js").write_text(text)
 
 
+def check_error_actions(destination):
+    # Capture the actions supplied to the native buttons in this temporary fixture only.
+    # Call them with an in-memory clipboard; never touch the person's clipboard or window.
+    write_fixture(destination, "prs", 368, r'''
+      const raw = "  HTTP 401: sign in\n" + "診断 ".repeat(900) + "\nend\n";
+      this.prs=null; this.prError=prProblem(raw, ["origin"]);
+      const dockError="Restore did not finish. Try Restore again.";
+      this.expansion=()=>({expanded:true,error:dockError});
+      const render=this.render.bind(this);
+      this.render=cx=>{
+        const actions=globalThis.fixtureActions;
+        this.dismissedDockError=null; actions.clear(); render(cx);
+        const clicks={notify(){},write_to_clipboard(text){this.text=text;}};
+        for (const [id, expected] of [["copy-pr-list-error",raw],["copy-command","gh auth login"],["copy-banner-error",dockError]]) {
+          clicks.text=null; actions.get(id)(clicks);
+          if (clicks.text!==expected) throw Error("Wrong clipboard payload: "+id);
+        }
+        actions.get("dismiss-error")(clicks);
+        this.notice="Fixture copy and dismiss actions passed";
+        actions.clear(); const dismissed=render(cx);
+        if (actions.has("copy-banner-error") || actions.has("dismiss-error") || !actions.has("expand")) throw Error("Dismiss must hide the error but keep Restore");
+        return dismissed;
+      };
+    ''')
+    ui = destination / "ui.js"
+    ui.rename(destination / "native-ui.js")
+    ui.write_text('''export * from "./native-ui.js";
+import { button as nativeButton } from "./native-ui.js";
+globalThis.fixtureActions = new Map();
+export function button(id, label, action, options) {
+  globalThis.fixtureActions.set(id, action);
+  return nativeButton(id, label, action, options);
+}
+''')
+    result = subprocess.run(["herdr-app", "check", str(destination), "--print-spec"], capture_output=True, text=True)
+    if result.returncode or "Fixture copy and dismiss actions passed" not in result.stdout:
+        raise SystemExit(result.stderr or "Copy and dismiss actions did not run")
+    print("Copy payloads, command copy, and dock error dismissal: passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview", choices=["history", "prs", "branches", "push"])
@@ -110,6 +150,10 @@ def main():
             ("prs", 1100, 'this.data.remotes.push("upstream");this.data.remoteUrls.upstream="git@github.com:team/synthetic.git";this.prRemote="upstream";'),
             ("prs", 1100, 'this.selected={kind:"pr",item:prs[0]}; this.detail={...prs[0],body:"Synthetic **PR description**.",changedFiles:3,additions:42,deletions:8,checksList:[{name:"Unit tests",state:"SUCCESS",url:"https://github.com/example/synthetic"}]};this.comments={number:43,truncated:false,items:[{kind:"thread",author:"sam",bot:false,body:"This should **revalidate** the head before the switch.",createdAt:new Date(Date.now()-5400000).toISOString(),url:"https://github.com/example/synthetic/pull/43#discussion_r1",anchor:"mods/Git/client.js:88-92",resolved:false,outdated:false,replies:[{author:"alex",bot:false,body:"Done in the next commit.",createdAt:new Date(Date.now()-3600000).toISOString(),url:""}]},{kind:"review",author:"river",bot:false,body:"",state:"APPROVED",createdAt:new Date(Date.now()-7200000).toISOString(),url:"https://github.com/example/synthetic/pull/43#pullrequestreview-1"},{kind:"comment",author:"ci-reporter",bot:true,body:"Synthetic coverage report: 82%.",createdAt:new Date(Date.now()-86400000).toISOString(),url:""}]};'),
             ("prs", 368, 'this.selected={kind:"pr",item:prs[1]}; this.detail={...prs[1],body:"",changedFiles:1,additions:1,deletions:0,checksList:[]}; this.comments={number:44,error:"HTTP 502"};'),
+            ("history", 368, 'this.error="Could not read HEAD"; this.selected={kind:"commit",item:commits[0]}; this.detailError="Could not load commit";'),
+            ("prs", 368, 'this.prs=null; this.prError=prProblem("HTTP 401: gh auth login", ["origin"]); this.operationError="Checkout failed";'),
+            ("prs", 368, 'this.prs=null; this.prError=prProblem("HTTP 502: Bad Gateway", ["origin"]);'),
+            ("prs", 368, 'this.prs=null; this.prError=prProblem("no git remotes found", []);'),
             ("branches", 280, ""),
             ("history", 368, 'const savedPerform=this.perform;let calls=0;this.perform=()=>{calls++;if(this.pending.snapshot!==this.data||this.pending.client!==this.client)throw Error("Pull lost its checkout snapshot");};this.ask({kind:"pull"},cx);if(calls!==1)throw Error("Pull must run directly");this.pending=null;this.ask({kind:"push"},cx);if(calls!==1||this.pending?.action.kind!=="push")throw Error("Push must wait for approval");this.pending=null;this.busy=true;this.ask({kind:"pull"},cx);if(calls!==1||this.pending)throw Error("Busy pull must be ignored");this.busy=false;this.perform=savedPerform;'),
             ("prs", 368, 'this.selected={kind:"pr",item:prs[0]};this.pending={action:{kind:"pr",pr:prs[0]},snapshot:this.data};'),
@@ -122,6 +166,7 @@ def main():
             # Docked expand states. Only expansion() is replaced; the button and its tooltip are the real ones.
             ("history", 368, 'this.expansion=()=>({supported:true,expanded:false,restoring:false,mode:"max",max:900,reason:null,error:null});'),
             ("history", 368, 'this.expansion=()=>({supported:true,expanded:true,restoring:false,mode:"max",max:900,reason:null,error:null});'),
+            ("history", 368, 'this.expansion=()=>({supported:true,expanded:true,restoring:false,error:"Restore failed"});'),
         ]:
             for eager in (False, True):
                 write_fixture(destination, mode, width, extra, eager)
@@ -131,7 +176,7 @@ def main():
                 warnings = "\n".join(line for line in result.stderr.splitlines() if "scheduler: a reload stranded script tasks" not in line)
                 if result.returncode or "WARN" in warnings:
                     raise SystemExit(result.stdout + result.stderr)
-                if not eager:
+                if not eager and "this.prs=null" not in extra:
                     virtual = next(line for line in result.stdout.splitlines() if "v_virtual_list " in line)
                     assert ".size_full" in virtual and ":on_item_click(fn)" in virtual, "The native list must fill its parent and own row events"
                     scrollbar = next(line for line in result.stdout.splitlines() if 'Scrollbar "' in line)
@@ -151,6 +196,18 @@ def main():
                     assert 'Button "open-diff"' in result.stdout, "View diff must be offered for a commit"
                 lines = result.stdout.splitlines()
                 at = lambda name: next((i for i, line in enumerate(lines) if f'Button "{name}"' in line), None)
+                if 'this.error=' in extra or 'this.operationError=' in extra:
+                    assert at("copy-banner-error") is not None and at("dismiss-error") is not None
+                if 'this.detailError=' in extra:
+                    assert at("copy-detail-error") is not None and at("copy-hash") is not None and at("close-detail") is not None
+                if 'this.comments={number:44' in extra:
+                    assert at("copy-comments-error") is not None
+                if 'this.prError=' in extra:
+                    assert at("copy-pr-list-error") is not None
+                    assert at("refresh-pr" if "no git remotes" in extra else "retry-pr") is not None
+                    assert (at("copy-command") is not None) == ("HTTP 502" not in extra)
+                if 'error:"Restore failed"' in extra:
+                    assert at("copy-banner-error") is not None and at("expand") is not None
                 if "this.pending={action:" in extra:
                     assert at("confirm-action") is not None, "Writes other than pull must ask"
                     assert 'text "/synthetic/git-panel"' not in result.stdout, "Confirmation must not print the checkout path"
@@ -174,15 +231,16 @@ def main():
                     assert at("refresh") < at("expand"), "Expand must be the last control after Refresh"
                 if "expanded:false" in extra:
                     assert 'Button "expand"' in result.stdout and "Widen to the layout's maximum width (900px)" in result.stdout, "Expand button must show"
-                elif "expanded:true" in extra:
+                elif "expanded:true" in extra and "Restore failed" not in extra:
                     assert 'Button "expand"' in result.stdout and "Restore panel width" in result.stdout, "Restore state must show"
-                else:
+                elif "expansion=" not in extra:
                     assert 'Button "expand"' not in result.stdout, "No expand button outside a dock"
-                if eager and mode == "prs":
+                if eager and mode == "prs" and "this.prs=null" not in extra:
                     assert "Keep branch switching" in result.stdout, "Populated PR list was not rendered"
                 if eager and mode == "branches":
                     assert "other-checkout" in result.stdout, "Occupied worktree branch was not rendered"
                 print(f"{mode} {width}px {'eager rows' if eager else 'virtual list'}: passed")
+        check_error_actions(destination)
     print("Native descriptions passed; this does not prove pixel layout or live interaction.")
 
 

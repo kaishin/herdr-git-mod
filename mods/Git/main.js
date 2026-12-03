@@ -462,20 +462,37 @@ export default class Git extends View {
       })))
       .when(Boolean(this.prMore), e => e.child(this.loadMore("more-prs", "Load more pull requests", cx => { this.prLimit += 50; this.loadPRs(cx); cx.notify(); }, !this.prLoading)));
   }
+  copyButton(id, label, text, tooltip) {
+    const copied = this.copied?.id === id && this.copied.text === text;
+    return button(id, copied ? "Copied" : label, cx => {
+      cx.write_to_clipboard(text);
+      this.copied = { id, text };
+      cx.notify();
+    }, { small: true, tooltip });
+  }
+  copyErrorButton(surface, text) {
+    return this.copyButton(`copy-${surface}-error`, "Copy error", text, "Copy error");
+  }
+  inlineError(surface, text) {
+    return h_flex().min_w(0).gap(8).items_start()
+      .child(div().flex_1().min_w(0).text_size(12).text_color(theme().blocked).child(text))
+      .child(this.copyErrorButton(surface, text));
+  }
   // A setup problem gets a title, its fix, and a command to copy. Raw gh output only for unknown causes.
   problemView(problem) {
-    const t = theme(), copied = this.copied === (problem.copy || problem.command);
+    const t = theme();
     return v_flex().px(22).py(28).gap(14)
       .child(v_flex().gap(6)
         .child(div().font_semibold().text_size(13).child(problem.title))
         .child(div().text_size(12).text_color(t.muted).child(problem.detail)))
       .when(Boolean(problem.command), e => e.child(h_flex().h(32).pl(10).pr(4).gap(8).items_center().rounded(6).bg(t.surface).border_1().border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family).text_size(12).text_color(t.foreground).child(problem.command))
-        .child(button("copy-command", copied ? "Copied" : "Copy", cx => { cx.write_to_clipboard(problem.copy || problem.command); this.copied = problem.copy || problem.command; cx.notify(); },
-          { small: true, ghost: true, tooltip: problem.copy ? "Copy the command; add the URL after pasting" : "Copy the command" }))))
-      .when(Boolean(problem.raw), e => e.child(div().max_h(160).p(10).rounded(6).bg(t.surface).border_1().border_color(t.border)
-        .font_family(settings().font_family).text_size(11).text_color(t.muted).child(problem.raw)))
-      .child(h_flex().gap(8)
+        .child(this.copyButton("copy-command", "Copy", problem.copy || problem.command,
+          problem.copy ? "Copy the command; add the URL after pasting" : "Copy the command"))))
+      .when(problem.kind === "other", e => e.child(div().id("pr-raw-error").max_h(160).overflow_y_scrollbar().p(10).rounded(6).bg(t.surface).border_1().border_color(t.border)
+        .font_family(settings().font_family).text_size(11).text_color(t.muted).child(problem.raw || "No details.")))
+      .child(h_flex().gap(8).items_center()
+        .child(this.copyErrorButton("pr-list", problem.raw || `${problem.title}\n${problem.detail}`))
         .when(Boolean(problem.retry), e => e.child(button("retry-pr", this.prLoading ? "Retrying…" : "Retry", cx => this.loadPRs(cx), { enabled: !this.prLoading })))
         .when(!problem.retry, e => e.child(button("refresh-pr", "Refresh", cx => this.refresh(cx, true), { icon: "refresh", enabled: !this.loading && !this.busy, tooltip: "Read the remotes again" }))));
   }
@@ -510,12 +527,12 @@ export default class Git extends View {
           const problem = this.openingDiff ? "Opening Codewalker…" : commitReviewProblem({ installed: this.codewalker, on: this.where.on, root: this.data?.root, hash: selected.item.hash, pane: reviewTarget(panes(), focused(), this.where.pane)?.pane });
           return e.child(button("open-diff", "View diff", cx => this.openCommitDiff(selected.item, cx), { small: true, enabled: !problem, tooltip: problem || "Open this commit's diff in Codewalker, beside the current pane" }));
         })
-        .when(!pr, e => e.child(button("copy-hash", this.copied === selected.item.hash ? "Copied" : "Copy ID", cx => { cx.write_to_clipboard(selected.item.hash); this.copied = selected.item.hash; cx.notify(); }, { small: true, tooltip: `Copy ${selected.item.hash}` })))
+        .when(!pr, e => e.child(this.copyButton("copy-hash", "Copy ID", selected.item.hash, `Copy ${selected.item.hash}`)))
         .child(button("close-detail", "", cx => { if (!this.busy && this.pending?.action.kind === "pr") this.pending = null; this.selected = null; this.detail = null; this.detailEpoch++; cx.notify(); }, { small: true, ghost: true, icon: "x", tooltip: "Close details" })))
       .when(this.pending?.action.kind === "pr", e => e.child(this.confirmation()))
       .child(v_flex().id(`git-detail-${pr ? selected.item.number : selected.item.hash}`).flex_1().min_h(0).overflow_y_scrollbar().px(14).pt(12).pb(16).gap(14)
         .when(this.detailLoading && pr, e => e.child(secondary("Loading details…")))
-        .when(Boolean(this.detailError), e => e.child(div().text_size(12).text_color(t.blocked).child(this.detailError)))
+        .when(Boolean(this.detailError), e => e.child(this.inlineError("detail", this.detailError)))
         .when(!pr, e => e.children(this.commitBody(selected.item)))
         .when(pr && Boolean(this.detail), e => e
           // Title group: what, where, how big.
@@ -545,7 +562,7 @@ export default class Git extends View {
     return v_flex().gap(10)
       .child(div().text_size(11).font_semibold().text_color(t.dim).child(title))
       .when(!c || c.loading, e => e.child(secondary("Loading comments…")))
-      .when(Boolean(c?.error), e => e.child(div().text_size(12).text_color(t.blocked).child(`Comments did not load: ${c.error}`)))
+      .when(Boolean(c?.error), e => e.child(this.inlineError("comments", `Comments did not load: ${c.error}`)))
       .children(shown.map((comment, i) => this.commentCard(pr.number, comment, i)))
       .when(items.length > shown.length || Boolean(c?.truncated || c?.repliesTruncated), e => e.child(secondary(items.length > shown.length
         ? `Showing the newest ${shown.length} of ${items.length}. Open GitHub for the rest.`
@@ -690,7 +707,6 @@ export default class Git extends View {
     cx.spawn(async cx => {
       const result = expander.reconcile();
       this.reconciling = false;
-      if (result === "timeout") this.operationError = "The panel did not restore. Use Restore to try again.";
       if (result === "restored") stopExpansionTimer();
       else if (result && result !== "waiting") afterExpansion(cx);
       if (result && result !== "waiting") cx.notify();
@@ -706,13 +722,13 @@ export default class Git extends View {
   toggleExpansion(cx) {
     const state = this.expansion(), dock = (props() || {}).dock;
     if (!state || state.restoring || (!state.expanded && state.reason === "at-max")) return;
+    this.dismissedDockError = null;
     const error = state.expanded ? expander.restore() : expander.expand(dock, MOD);
-    if (error) this.operationError = error;
+    if (error && error !== this.expansion()?.error) this.operationError = error;
     afterExpansion(cx);
     cx.notify();
   }
-  expandButton(p, cx) {
-    const state = this.expansion();
+  expandButton(state) {
     if (!state) return null;
     const max = state.max ? `${state.max}px` : "";
     const tooltip = state.expanded ? (state.error ? "Restore did not finish · try again" : "Restore panel width")
@@ -725,7 +741,8 @@ export default class Git extends View {
     this.scheduleReconcile(cx);
     if (this.toolbar) {
       const on = dockState(p.dock)?.on;
-      return h_flex().size_full().pr(10).justify_end().items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      return h_flex().size_full().pr(10).justify_end().items_center().bg(t.chrome)
+        .when(p.bare !== true, e => e.border_b(1).border_color(t.border))
         .child(h_flex().id("open-git").h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(12)
           .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted).cursor_pointer()
           .hover(s => s.bg(t.hover)).tooltip(on ? "Close Git" : "Git · commits and pull requests").accessibility_label(on ? "Close Git" : "Open Git")
@@ -738,14 +755,19 @@ export default class Git extends View {
       else this.where = where;
     }
     const data = this.data, width = this.width, wide = width >= 760;
-    const expand = this.expandButton(p, cx), repoUrl = repositoryUrl(this.prData());
+    const expansion = this.expansion(), expand = this.expandButton(expansion), repoUrl = repositoryUrl(this.prData());
     const showFilter = this.mode === "prs" && (!this.prError || this.prError.kind === "other");
     const repo = (data?.root || this.where.cwd || "").split(/[\\/]/).filter(Boolean).pop();
-    const error = this.operationError || this.error;
+    // The receipt can report a timeout from another copy or the shared timer.
+    // Dismiss only the message, not the receipt: Restore must remain available.
+    const dockError = expansion?.error;
+    if (!dockError) this.dismissedDockError = null;
+    const error = this.operationError || this.error || (dockError !== this.dismissedDockError && dockError);
     const canSync = Boolean(data?.branch && data?.head) && !this.busy && !this.loading && !this.error;
     const sync = !data ? "Not connected" : data.conflicts ? `${data.conflicts} conflicts` : data.dirty ? `${data.dirty} changed` : "Clean working tree";
-    return v_flex().id("git").size_full().min_w(0).min_h(0).bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.handle)
-      .when(!p.overlay && !p.framed, e => e.rounded(10).overflow_hidden().border_1().border_color(t.border))
+    return v_flex().id("git").size_full().min_w(0).min_h(0).text_color(t.foreground).text_size(13).track_focus(this.handle)
+      .when(p.bare !== true, e => e.bg(t.background))
+      .when(p.bare !== true && !p.overlay && !p.framed, e => e.rounded(10).overflow_hidden().border_1().border_color(t.border))
       .on_size_change((size, cx) => { if (this.width !== size.width || this.height !== size.height) { this.width = size.width; this.height = size.height; cx.notify(); } })
       .on_mouse_down("left", stop)
       .on_key_down((event, cx) => {
@@ -794,8 +816,12 @@ export default class Git extends View {
       .when(this.mode === "prs" && data?.remotes.length > 1, e => e.child(this.prRemotes()))
       .when(showFilter && width < PR_FILTER_INLINE, e => e.child(bar(40).child(this.prFilter())))
       .when(Boolean(error), e => e.child(h_flex().flex_none().px(14).py(7).gap(8).items_start().bg(tint(t.blocked, "1a")).border_b(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).pt(2).text_size(12).text_color(t.blocked).child(error))
-        .child(button("dismiss-error", "", cx => { this.operationError = null; this.error = null; cx.notify(); }, { small: true, ghost: true, icon: "x", tooltip: "Dismiss" }))))
+        .child(div().id("banner-error").flex_1().min_w(0).max_h(160).overflow_y_scrollbar().pt(2).text_size(12).text_color(t.blocked).child(error))
+        .child(this.copyErrorButton("banner", error))
+        .child(button("dismiss-error", "", cx => {
+          if (error === dockError) this.dismissedDockError = dockError;
+          this.operationError = null; this.error = null; cx.notify();
+        }, { small: true, ghost: true, icon: "x", tooltip: "Dismiss" }))))
       .when(Boolean(this.notice), e => e.child(div().flex_none().px(14).py(7).text_size(11).text_color(t.ansi2).border_b(1).border_color(t.border).child(this.notice)))
       .child(this.body(wide))
       .child(h_flex().h(26).flex_none().px(14).gap(8).items_center().border_t(1).border_color(t.border).text_size(11)

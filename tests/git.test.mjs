@@ -142,6 +142,20 @@ test("PR checkout revalidates the head and refuses dirty files before executing 
   assert.equal(checkouts, 1);
 });
 
+test("command errors retain the full diagnostic, including whitespace, after PR classification", async () => {
+  for (const [stream, kind, cause] of [["stderr", "auth", "gh auth login"], ["stdout", "other", "HTTP 502"]]) {
+    const message = `  ${cause}\n${"診断 ".repeat(900)}\nend\n`;
+    const client = new GitClient(async () => ({ code: 1, [stream]: message }), { cwd: "/checkout" });
+    await assert.rejects(client.command("gh", ["pr", "list"]), error => {
+      assert.equal(error.message, message);
+      const problem = prProblem(error.message, ["origin"]);
+      assert.equal(problem.kind, kind);
+      assert.equal(problem.raw, message);
+      return true;
+    });
+  }
+});
+
 test("pull request failures name one actionable cause", () => {
   assert.equal(prProblem("", [], null).kind, "no-remote");
   assert.equal(prProblem("no git remotes found", ["origin"], null).kind, "no-remote");
