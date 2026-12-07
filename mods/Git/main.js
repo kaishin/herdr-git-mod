@@ -5,7 +5,7 @@ import { codewalkerInstalled, reviewTarget, commitReviewProblem, commitReviewArg
 import { GitClient } from "./client.js";
 import { layoutLanes } from "./lanes.js";
 import { dockExpand, RESTORE_TIMEOUT } from "./dock-expand.js";
-import { contextKey, ago, tint, refLabel, reviewLabel, checksSummary, prProblem, shortDate, repositoryUrl, reviewStateLabel, hasGitHubRemote, remotesKey, noPullRequests, primaryRemote } from "./model.js";
+import { contextKey, ago, tint, refLabel, reviewLabel, isCurrentPR, checksSummary, prProblem, shortDate, repositoryUrl, reviewStateLabel, hasGitHubRemote, remotesKey, noPullRequests, primaryRemote } from "./model.js";
 import { button, segments, bar, secondary, pill, empty, graphCell, graphCellWidth, checkColor, icon, stop, ROW, MOD } from "./ui.js";
 
 const since = time => { const rel = ago(time); return rel === "now" ? "just now" : `${rel} ago`; };
@@ -142,6 +142,9 @@ export default class Git extends View {
     this.client = new GitClient(exec, where);
     this.data = null;
     this.prs = null;
+    this.prMore = false;
+    this.prMerged = null;
+    this.prMergedError = null;
     // What gh said about these remotes: {key, ok}. ok false hides the PR tab.
     this.prCheck = null;
     this.prRemote = null;
@@ -169,6 +172,12 @@ export default class Git extends View {
       try {
         const data = await client.snapshot(limit, all);
         if (epoch !== this.epoch) return;
+        if (this.data && (this.data.branch !== data.branch || this.data.head !== data.head)) {
+          // A branch-specific result from the old snapshot must not replace the new one.
+          this.prEpoch++;
+          this.prLoading = false;
+          prs = true;
+        }
         this.data = data;
         this.graph = layoutLanes(data.commits);
         this.error = null;
@@ -187,7 +196,11 @@ export default class Git extends View {
   }
   hidePRs(cx) {
     this.prEpoch++;
+    this.prLoading = false;
     this.prs = null;
+    this.prMore = false;
+    this.prMerged = null;
+    this.prMergedError = null;
     this.prError = null;
     if (this.mode === "prs") this.setMode("history", cx);
   }
@@ -206,12 +219,26 @@ export default class Git extends View {
         this.prMore = result.more;
         this.prError = null;
         this.prCheck = { key, ok: true };
+        this.prMergedError = null;
+        cx.notify();
+        // Open PRs stay usable if the secondary merged query is slow or fails.
+        try {
+          const merged = await client.mergedPRs(filter, data);
+          if (epoch !== this.prEpoch) return;
+          this.prMerged = merged;
+          this.prMergedError = merged.branchError;
+        } catch (e) {
+          if (epoch === this.prEpoch) this.prMergedError = e.message;
+        }
       } catch (e) {
         if (epoch !== this.prEpoch) return;
         const problem = prProblem(e.message, remotes, this.where.on);
-        if (noPullRequests(data, problem)) { this.prCheck = { key, ok: false }; this.prLoading = false; this.hidePRs(cx); return; }
+        if (noPullRequests(data, problem)) { this.prCheck = { key, ok: false }; this.hidePRs(cx); cx.notify(); return; }
         this.prCheck = { key, ok: true };
         this.prs = null;
+        this.prMore = false;
+        this.prMerged = null;
+        this.prMergedError = null;
         this.prError = problem;
       }
       finally { if (epoch === this.prEpoch) { this.prLoading = false; cx.notify(); } }
@@ -381,6 +408,8 @@ export default class Git extends View {
     this.prCheck = null;
     this.prs = null;
     this.prMore = false;
+    this.prMerged = null;
+    this.prMergedError = null;
     this.prError = null;
     this.prLimit = 50;
     this.selected = null;
@@ -401,7 +430,8 @@ export default class Git extends View {
   }
   prFilter() {
     return segments("pr-filter", [["all", "This repo"], ["mine", "Mine"], ["review", "To review"]], this.filter, (filter, cx) => {
-      this.filter = filter; this.prs = null; this.prLimit = 50; this.prEpoch++; this.prLoading = false; this.loadPRs(cx); cx.notify();
+      this.filter = filter; this.prs = null; this.prMore = false; this.prMerged = null; this.prMergedError = null;
+      this.prLimit = 50; this.prEpoch++; this.prLoading = false; this.loadPRs(cx); cx.notify();
     });
   }
   loadMore(id, text, action, enabled) {
@@ -433,34 +463,47 @@ export default class Git extends View {
         }).min_w(graphWidth + 220))))
       .when(Boolean(data?.more), e => e.child(this.loadMore("more-commits", "Load older commits", cx => { this.limit += 150; this.refresh(cx); cx.notify(); }, !this.loading && !this.busy)));
   }
+  mergedRows() {
+    const { recent = [], current } = this.prMerged || {};
+    return current && isCurrentPR(current, this.data) ? [...recent, current] : recent;
+  }
+  prRows() {
+    const merged = this.mergedRows(), numbers = new Set(merged.map(pr => pr.number));
+    // A PR can merge between the open and merged queries. Keep its newer state.
+    return [...(this.prs || []).filter(pr => !numbers.has(pr.number)), ...merged];
+  }
   prList() {
-    const t = theme(), rows = this.prs || [];
+    const t = theme(), rows = this.prRows();
+    const firstMerged = rows.find(pr => pr.state === "MERGED");
     return v_flex().flex_1().min_h(0).min_w(0)
       .when(Boolean(this.prError), e => e.child(this.problemView(this.prError)))
-      .when(!this.prError && !rows.length, e => e.child(empty(this.prLoading ? "Loading pull requests…" : "No open pull requests", this.prLoading ? "Reading this repository through GitHub CLI." : this.filter === "all" ? "Open pull requests for this repository appear here." : "Try This repo to see everyone’s pull requests.")))
-      .when(rows.length > 0, e => e.child(this.list("prs", rows, PR_ROW, pr => {
+      .when(!this.prError && !rows.length, e => e.child(empty(this.prLoading ? "Loading pull requests…" : this.filter === "review" ? "No open pull requests" : "No pull requests", this.prLoading ? "Reading this repository through GitHub CLI." : this.filter === "all" ? "Open and recently merged pull requests for this repository appear here." : "Try This repo to see everyone’s pull requests.")))
+      .when(rows.length > 0, e => e.child(this.list("prs", rows, PR_ROW, (pr, i) => {
         const on = this.selected?.item?.number === pr.number;
-        const current = !pr.isCrossRepository && pr.headRefName === this.data?.branch;
+        const merged = pr.state === "MERGED", current = isCurrentPR(pr, this.data);
         // Title and byline are one tight pair, as in commit rows; status sits a step below.
         // The icon has its own column so every line shares the title’s left edge.
         return div().id(`pr-${pr.number}`).flex().items_center().w_full().h(PR_ROW).px(14).bg(on ? t.selected : "#00000000").text_color(t.foreground)
           .hover(s => s.bg(on ? t.selected : t.hover)).cursor_pointer()
-          .accessibility_label(`Pull request ${pr.number}: ${pr.title}${pr.isDraft ? ", draft" : ""}`)
+          .when(i > 0 && pr === firstMerged, e => e.border_t(1).border_color(t.border))
+          .accessibility_label(`Pull request ${pr.number}: ${pr.title}${merged ? ", merged" : pr.isDraft ? ", draft" : ""}${current ? ", current branch" : ""}`)
           .child(h_flex().w_full().min_w(0).items_start().gap(8)
-            .child(svg(icon("pr")).size(13).mt(2).flex_none().text_color(pr.isDraft ? t.dim : t.ansi2))
+            .child(svg(icon("pr")).size(13).mt(2).flex_none().text_color(merged ? t.ansi5 : pr.isDraft ? t.dim : t.ansi2))
             .child(v_flex().flex_1().min_w(0)
               .child(div().min_w(0).truncate().font_semibold().text_size(12).line_height("16px").text_color(pr.isDraft ? t.muted : t.foreground).child(pr.title))
               .child(h_flex().mt(1).min_w(0).gap(4).items_center().text_size(11).line_height("14px")
                 .child(div().flex_none().text_color(t.dim).child(`#${pr.number}`))
                 .child(div().min_w(0).truncate().text_color(t.muted).child(`${pr.author?.login || "ghost"} · ${pr.headRefName} → ${pr.baseRefName}`)))
               .child(h_flex().mt(5).h(16).min_w(0).gap(6).items_center().text_size(11).line_height("14px")
-                .child(div().size(6).flex_none().rounded_full().bg(checkColor(pr.checks.kind)))
-                .child(div().flex_none().text_color(pr.checks.kind === "failed" ? t.ansi1 : t.muted).child(pr.checks.label))
-                .child(div().flex_none().text_color(t.dim).child("·"))
-                .child(div().min_w(0).truncate().text_color(pr.reviewDecision === "CHANGES_REQUESTED" ? t.ansi1 : t.muted).child(reviewLabel(pr)))
+                .when(merged, e => e.child(pill("Merged", t.ansi5)))
+                .when(!merged, e => e
+                  .child(div().size(6).flex_none().rounded_full().bg(checkColor(pr.checks.kind)))
+                  .child(div().flex_none().text_color(pr.checks.kind === "failed" ? t.ansi1 : t.muted).child(pr.checks.label))
+                  .child(div().flex_none().text_color(t.dim).child("·"))
+                  .child(div().min_w(0).truncate().text_color(pr.reviewDecision === "CHANGES_REQUESTED" ? t.ansi1 : t.muted).child(reviewLabel(pr))))
                 .when(current, e => e.child(pill("Current", t.accent))))));
       })))
-      .when(Boolean(this.prMore), e => e.child(this.loadMore("more-prs", "Load more pull requests", cx => { this.prLimit += 50; this.loadPRs(cx); cx.notify(); }, !this.prLoading)));
+      .when(Boolean(this.prMore), e => e.child(this.loadMore("more-prs", "Load more open PRs", cx => { this.prLimit += 50; this.loadPRs(cx); cx.notify(); }, !this.prLoading)));
   }
   copyButton(id, label, text, tooltip) {
     const copied = this.copied?.id === id && this.copied.text === text;
@@ -515,6 +558,7 @@ export default class Git extends View {
   }
   detailView(wide) {
     const t = theme(), selected = this.selected, pr = selected.kind === "pr", item = this.detail || selected.item;
+    const merged = pr && (item.state === "MERGED" || this.mergedRows().some(row => row.number === item.number));
     // Fills its resizable panel; the group's divider is the edge.
     return v_flex().size_full().min_h(0).min_w(0)
       // One header row: identity, then the actions for this item.
@@ -539,12 +583,13 @@ export default class Git extends View {
           .child(v_flex().gap(4)
             .child(div().font_semibold().text_size(13).child(item.title))
             .child(secondary(`${item.headRefName} → ${item.baseRefName} · ${item.changedFiles} ${item.changedFiles === 1 ? "file" : "files"} · +${item.additions} −${item.deletions}`)))
-          // Status group: review and CI stay separate facts.
+          // Status group: merge, review and CI stay separate facts.
           .child(v_flex().gap(6)
             .child(h_flex().gap(8).items_center()
+              .when(merged, e => e.child(pill("Merged", t.ansi5)))
               .child(pill(reviewLabel(item), item.reviewDecision === "CHANGES_REQUESTED" ? t.ansi1 : item.reviewDecision === "APPROVED" ? t.ansi2 : t.muted))
               .child(div().text_size(11).text_color(checkColor(item.checks.kind)).child(item.checks.label)))
-            .when(item.mergeable === "CONFLICTING", e => e.child(div().text_size(12).text_color(t.ansi1).child("This pull request has merge conflicts."))))
+            .when(!merged && item.mergeable === "CONFLICTING", e => e.child(div().text_size(12).text_color(t.ansi1).child("This pull request has merge conflicts."))))
           .child(v_flex().gap(6)
             .child(TextView.markdown("git-pr-body", item.body || "No description provided.").selectable(true).w_full().text_size(12).text_color(item.body ? t.foreground : t.muted)
               .on_link_click((url, cx) => { if (/^https?:\/\//.test(url)) cx.open_url(url); }))
@@ -757,6 +802,7 @@ export default class Git extends View {
     const data = this.data, width = this.width, wide = width >= 760;
     const expansion = this.expansion(), expand = this.expandButton(expansion), repoUrl = repositoryUrl(this.prData());
     const showFilter = this.mode === "prs" && (!this.prError || this.prError.kind === "other");
+    const openPRCount = this.prs ? this.prRows().filter(pr => pr.state !== "MERGED").length : null;
     const repo = (data?.root || this.where.cwd || "").split(/[\\/]/).filter(Boolean).pop();
     // The receipt can report a timeout from another copy or the shared timer.
     // Dismiss only the message, not the receipt: Restore must remain available.
@@ -774,7 +820,7 @@ export default class Git extends View {
         if (this.busy) return;
         if (!this.pending && ["up", "down", "enter"].includes(event.keystroke)) {
           const id = this.mode === "history" ? "commits" : this.mode;
-          const rows = id === "commits" ? this.data?.commits || [] : id === "prs" ? this.prs || [] : this.branchRows();
+          const rows = id === "commits" ? this.data?.commits || [] : id === "prs" ? this.prRows() : this.branchRows();
           if (!rows.length) return;
           const key = row => String(row.ref || row.hash || row.number);
           const at = rows.findIndex(row => key(row) === this.cursor);
@@ -794,7 +840,7 @@ export default class Git extends View {
       // Row 1: what is listed, plus Refresh. Esc closes an overlay; the toolbar Git button closes the dock.
       .child(bar(42)
         // Without pull requests there is nothing to switch to, so the toggle goes too.
-        .when(this.prsShown(), e => e.child(segments("mode", [["history", "History"], ["prs", "Pull requests", this.prs && !this.prError ? `${this.prs.length}${this.prMore ? "+" : ""}` : null]], this.mode, (mode, cx) => this.setMode(mode, cx))))
+        .when(this.prsShown(), e => e.child(segments("mode", [["history", "History"], ["prs", "Pull requests", openPRCount != null && !this.prError ? `${openPRCount}${this.prMore ? "+" : ""}` : null]], this.mode, (mode, cx) => this.setMode(mode, cx))))
         .child(div().flex_1())
         .when(showFilter && width >= PR_FILTER_INLINE, e => e.child(this.prFilter()))
         .when(Boolean(repoUrl), e => e.child(button("open-github", "", cx => cx.open_url(repoUrl), { icon: "github", tooltip: `Open ${repoUrl.replace(/^https:\/\//, "")} on GitHub` })))
@@ -827,6 +873,7 @@ export default class Git extends View {
       .child(h_flex().h(26).flex_none().px(14).gap(8).items_center().border_t(1).border_color(t.border).text_size(11)
         .child(div().size(6).flex_none().rounded_full().bg(error ? t.blocked : this.loading || this.busy ? t.working : t.idle))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.busy ? "Git operation in progress…" : this.loading && !data ? "Reading repository…" : `${sync}${data?.upstream ? ` · ${data.ahead} ahead · ${data.behind} behind` : data ? " · not published" : ""}${this.where.on ? ` · ${this.where.on}` : ""}`))
-        .when(Boolean(this.prLoading), e => e.child(secondary("Reading PRs…"))));
+        .when(this.prLoading, e => e.child(secondary("Reading PRs…")))
+        .when(this.mode === "prs" && !this.prLoading && Boolean(this.prMergedError), e => e.child(secondary("Some merged PRs did not load").tooltip(this.prMergedError))));
   }
 }

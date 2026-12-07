@@ -1,6 +1,7 @@
 export const READ = ["--no-optional-locks", "-c", "color.ui=false"];
 export const COMMIT_FILES = 300;
-export const PR_FIELDS = "number,title,url,author,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviewDecision,updatedAt,statusCheckRollup";
+export const PR_FIELDS = "number,title,url,author,headRefName,headRefOid,baseRefName,state,isDraft,isCrossRepository,reviewDecision,updatedAt,statusCheckRollup";
+export const MERGED_PR_FIELDS = "number,title,url,author,headRefName,headRefOid,baseRefName,state,mergedAt,updatedAt";
 
 export function parseLog(text) {
   // NUL separates records; a subject can contain tabs or our unit separator.
@@ -52,6 +53,11 @@ export function checksSummary(checks = []) {
 export function slimPR(pr) {
   const { statusCheckRollup, ...rest } = pr;
   return { ...rest, checks: checksSummary(statusCheckRollup) };
+}
+export function isCurrentPR(pr, data) {
+  if (!data?.branch || pr.headRefName !== data.branch) return false;
+  // A merged PR's branch name can be reused. Its tip must match the checkout.
+  return pr.state === "MERGED" || pr.isCrossRepository ? Boolean(data.head && pr.headRefOid === data.head) : true;
 }
 export function reviewLabel(pr) {
   return pr.isDraft ? "Draft" : ({ APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.reviewDecision] || "Not reviewed");

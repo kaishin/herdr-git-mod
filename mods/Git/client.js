@@ -1,4 +1,4 @@
-import { READ, PR_FIELDS, COMMIT_FILES, parseLog, parseStatus, parseBranches, parseRemotes, parseCommitMeta, parseCommitFiles, slimPR, sameHead, actionArgs, PR_COMMENTS_QUERY, prLocation, parsePRComments, imagesAsText, repositoryUrl } from "./model.js";
+import { READ, PR_FIELDS, MERGED_PR_FIELDS, COMMIT_FILES, parseLog, parseStatus, parseBranches, parseRemotes, parseCommitMeta, parseCommitFiles, slimPR, isCurrentPR, sameHead, actionArgs, PR_COMMENTS_QUERY, prLocation, parsePRComments, imagesAsText, repositoryUrl } from "./model.js";
 
 export class GitClient {
   constructor(exec, where) { this.exec = exec; this.where = { ...where }; this.writing = false; }
@@ -40,6 +40,31 @@ export class GitClient {
     if (filter === "review") args.push("--search", "review-requested:@me");
     const rows = JSON.parse(await this.command("gh", args));
     return { rows: rows.slice(0, limit).map(slimPR), more: rows.length > limit };
+  }
+  async mergedPRs(filter, snapshot) {
+    const repo = repositoryUrl(snapshot);
+    if (!repo || filter === "review") return { recent: [], current: null };
+    const args = ["pr", "list", "--repo", repo, "--state", "merged", "--json", MERGED_PR_FIELDS];
+    if (filter === "mine") args.push("--author", "@me");
+    const list = async (limit, extra) => JSON.parse(await this.command("gh", [...args, "--limit", String(limit), ...extra]));
+    const newest = (a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt);
+    let recent;
+    // Search sorts by update, not merge. Widen only if an unseen row could
+    // have merged as recently as our fifth result (search caps at 1,000).
+    for (let limit = 20; ; limit = Math.min(1000, limit * 2)) {
+      const rows = await list(limit, ["--search", "sort:updated-desc"]);
+      const lastUpdate = Date.parse(rows.at(-1)?.updatedAt);
+      recent = rows.sort(newest).slice(0, 5);
+      if (rows.length < limit || limit === 1000 || lastUpdate < Date.parse(recent.at(-1)?.mergedAt)) break;
+    }
+    let current = null, branchError = null;
+    if (snapshot.branch && snapshot.head && !recent.some(pr => isCurrentPR(pr, snapshot))) {
+      try {
+        const matches = await list(20, ["--head", snapshot.branch]);
+        current = matches.filter(pr => isCurrentPR(pr, snapshot)).sort(newest)[0] || null;
+      } catch (e) { branchError = e.message; }
+    }
+    return { recent, current, branchError };
   }
   async commit(hash) {
     if (!/^[a-f0-9]{40,64}$/.test(hash)) throw new Error("Invalid commit ID.");

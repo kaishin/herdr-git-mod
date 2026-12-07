@@ -355,3 +355,37 @@ test("PR lists use only origin or the selected remote, never branch tracking or 
   assert.notEqual(remotesKey(snapshot), remotesKey({ ...snapshot, selectedRemote: "upstream" }));
   assert.equal(noPullRequests(snapshot, { kind: "not-github" }), false, "a failed remote must not hide the selector for the others");
 });
+
+test("merged PRs use merge date and include an older checkout without confusing reused branch names", async () => {
+  const head = "a".repeat(40), branch = "release/notes";
+  const snapshot = { remotes: ["origin", "upstream"], selectedRemote: "upstream",
+    remoteUrls: { origin: "git@github.com:me/app.git", upstream: "git@github.com:team/app.git" }, branch, head };
+  const merged = (number, mergedAt, updatedAt, extra = {}) => ({ number, state: "MERGED", mergedAt, updatedAt, ...extra });
+  const older = merged(1, "2026-01-01", "2026-01-01", { headRefName: branch, headRefOid: head });
+  const reused = merged(2, "2026-01-02", "2026-01-02", { headRefName: branch, headRefOid: "b".repeat(40) });
+  // Comments on old merges put them ahead of the actual newest merges in search.
+  const bumped = Array.from({ length: 20 }, (_, i) => merged(100 + i, "2026-01-03", "2026-01-31"));
+  const newest = Array.from({ length: 6 }, (_, i) => merged(50 + i,
+    `2026-01-${20 + i}`, `2026-01-${30 - i}`));
+  let calls = 0;
+  const client = new GitClient(async (program, args) => {
+    calls++;
+    const value = flag => args[args.indexOf(flag) + 1];
+    assert.equal(program, "gh");
+    assert.equal(value("--repo"), "https://github.com/team/app");
+    assert.equal(value("--state"), "merged");
+    assert.equal(value("--author"), "@me");
+    if (args.includes("--head")) {
+      assert.equal(value("--head"), branch);
+      return { code: 0, stdout: JSON.stringify([reused, older]) };
+    }
+    assert.equal(value("--search"), "sort:updated-desc");
+    return { code: 0, stdout: JSON.stringify([...bumped, ...newest, reused, older].slice(0, +value("--limit"))) };
+  }, { cwd: "/fork" });
+  const { recent, current } = await client.mergedPRs("mine", snapshot);
+  assert.deepEqual(recent.map(pr => pr.number), [55, 54, 53, 52, 51]);
+  assert.equal(current?.number, 1);
+  const before = calls;
+  assert.deepEqual(await client.mergedPRs("review", snapshot), { recent: [], current: null });
+  assert.equal(calls, before, "To review does not query merged PRs");
+});

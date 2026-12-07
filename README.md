@@ -9,7 +9,7 @@ A native Git panel for the [Herdr](https://herdr.dev) desktop app. It shows the 
 ## What it does
 
 - Draws the commit graph with colored lanes, merges, HEAD, branch and tag labels. Load older commits, or limit history to the current branch.
-- Lists open PRs for **This repo**, **Mine** or **To review**. In a checkout with multiple remotes, **PR remote** selects one repository. It defaults to `origin`, or the first remote when `origin` is absent. It never follows branch tracking or the GitHub CLI default. Shows CI and review decisions separately; missing checks never count as passing. A checkout with no GitHub remote shows history only: the History/Pull requests toggle is hidden and `gh` is not called.
+- Lists open PRs for **This repo**, **Mine** or **To review**. **This repo** and **Mine** also show the five latest merges below the open PRs, with a purple **Merged** label. If the checked-out branch tip matches an older merged PR, that PR also appears. The tab count is for open PRs only. In a checkout with multiple remotes, **PR remote** selects one repository. It defaults to `origin`, or the first remote when `origin` is absent. It never follows branch tracking or the GitHub CLI default. Shows CI and review decisions separately; missing checks never count as passing. A checkout with no GitHub remote shows history only: the History/Pull requests toggle is hidden and `gh` is not called.
 - Opens commit summaries (message, parents, refs, changed files) and PR descriptions and checks. **Check out** switches to a PR with `gh pr checkout`, including forks.
 - Shows PR comments below the checks, newest first: reviews with their verdict, conversation comments, and inline review threads with file and line, replies, and Resolved/Outdated marks. Each bot keeps only its newest summary post. Read-only: reply on GitHub through each comment's link. Herdr does not load remote images, so an image in a comment or description shows as its alt text, linked to the image or to the link around it.
 - **View diff** opens the selected commit in [Codewalker](#dependencies)'s commit review, in a new pane to the right of the followed pane. Local checkouts only.
@@ -147,7 +147,7 @@ Git has no transaction that spans the check and an external checkout process. An
 ## Limits
 
 - Remote refs and ahead/behind counts come from the last fetch. Refresh reads local state; it does not fetch. Pull fetches its upstream.
-- History loads 150 commits at a time and PRs 50 at a time. Lists are virtualized. Commit details list up to 300 changed files. PR bodies are capped at 12,000 characters and checks at 80. GitHub has the complete PR.
+- History loads 150 commits at a time and open PRs 50 at a time. The recent merges list uses GitHub search, which can return up to 1,000 matches. The older-merge lookup checks up to 20 merged PRs with the current branch name. Lists are virtualized. Commit details list up to 300 changed files. PR bodies are capped at 12,000 characters and checks at 80. GitHub has the complete PR.
 - Local state is read every 15 seconds and PRs every 60 seconds while a docked panel is visible. Hidden docked panels do not poll. Standalone and pane copies without a `dock` prop poll at the same rate even when hidden.
 - Herdr `exec` has a 30-second, 8 MiB limit. Large repositories or slow network operations can exceed it.
 - No merge, rebase, reset, staging, commit creation, CI reruns or branch cleanup.
