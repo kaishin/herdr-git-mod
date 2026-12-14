@@ -38,7 +38,7 @@ Remote spaces need `git` and `gh` on that machine. The mod needs no Node runtime
 Herdr mods are trusted code, not sandboxed. This mod:
 
 - **Runs programs:** `git` and `gh`, through Herdr's `exec`, with argument lists and no shell. Git hooks and credential helpers can run as Git normally runs them.
-- **Reaches the network:** `gh` contacts the configured GitHub host to read PRs and their comments (`gh api graphql`, read-only queries). Pull, push and PR checkout contact the configured Git remotes. Links open in the browser only on a click.
+- **Reaches the network:** `gh` contacts the configured GitHub host to read PRs and their comments (`gh api graphql`, read-only queries). Refresh (`git fetch --all --prune`), pull, push and PR checkout contact the configured Git remotes. Links open in the browser only on a click.
 - **Reads outside its folder:** the checkout's Git metadata, and `mods/Codewalker/main.js` and `backend.py` in the app home (only to detect Codewalker; it never runs or installs it).
 - **Writes:** only through a Git operation you request. Pull runs on one click; branch switch, PR checkout and push ask for confirmation. It stores no tokens and no files. The toolbar copy adds its dock child to the shared `workspace.panels` list.
 - **Changes the window:** View diff splits a pane. The toolbar button shows or hides its docked panel, or opens a window overlay. Expand hides the panel's neighbors in its row and resizes the panel, then Restore undoes exactly that. These are the same layout clicks as dragging or hiding by hand, never layout file edits. The expansion is recorded in the shared `workspace.expanded.v1` value. It never changes layouts, settings or keys, and it launches no agents.
@@ -146,7 +146,7 @@ Git has no transaction that spans the check and an external checkout process. An
 
 ## Limits
 
-- Remote refs and ahead/behind counts come from the last fetch. Refresh reads local state; it does not fetch. Pull fetches its upstream.
+- Background polling reads local state without fetching, so remote refs and ahead/behind counts stay as of the last fetch until you Refresh (`git fetch --all --prune`) or Pull.
 - History loads 150 commits at a time and open PRs 50 at a time. The recent merges list uses GitHub search, which can return up to 1,000 matches. The older-merge lookup checks up to 20 merged PRs with the current branch name. Lists are virtualized. Commit details list up to 300 changed files. PR bodies are capped at 12,000 characters and checks at 80. GitHub has the complete PR.
 - Local state is read every 15 seconds and PRs every 60 seconds while a docked panel is visible. Hidden docked panels do not poll. Standalone and pane copies without a `dock` prop poll at the same rate even when hidden.
 - Herdr `exec` has a 30-second, 8 MiB limit. Large repositories or slow network operations can exceed it.

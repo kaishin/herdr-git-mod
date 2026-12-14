@@ -1,4 +1,4 @@
-import { READ, PR_FIELDS, MERGED_PR_FIELDS, COMMIT_FILES, parseLog, parseStatus, parseBranches, parseRemotes, parseCommitMeta, parseCommitFiles, slimPR, isCurrentPR, sameHead, actionArgs, PR_COMMENTS_QUERY, prLocation, parsePRComments, imagesAsText, repositoryUrl } from "./model.js";
+import { READ, FETCH, PR_FIELDS, MERGED_PR_FIELDS, COMMIT_FILES, parseLog, parseStatus, parseBranches, parseRemotes, parseCommitMeta, parseCommitFiles, slimPR, isCurrentPR, sameHead, actionArgs, PR_COMMENTS_QUERY, prLocation, parsePRComments, imagesAsText, repositoryUrl } from "./model.js";
 
 export class GitClient {
   constructor(exec, where) { this.exec = exec; this.where = { ...where }; this.writing = false; }
@@ -95,6 +95,12 @@ export class GitClient {
     const pr = out?.data?.repository?.pullRequest;
     if (!pr) throw new Error(out?.errors?.[0]?.message || "GitHub returned no pull request.");
     return parsePRComments(pr);
+  }
+  async fetch() {
+    if (this.writing) throw new Error("Another Git operation is still running.");
+    this.writing = true;
+    try { return await this.command("git", FETCH); }
+    finally { this.writing = false; }
   }
   async mutate(action, snapshot) {
     if (this.writing) throw new Error("Another Git operation is still running.");

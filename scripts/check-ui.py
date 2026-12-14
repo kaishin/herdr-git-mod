@@ -166,6 +166,7 @@ def main():
             # A checkout without a GitHub remote: no History/Pull requests toggle, no GitHub button.
             ("history", 368, 'this.data={...this.data,remoteUrls:{origin:"git@gitlab.com:team/app.git"}};'),
             # Docked expand states. Only expansion() is replaced; the button and its tooltip are the real ones.
+            ("history", 368, 'this.loading=true; this.fetching=true;'),
             ("history", 368, 'this.expansion=()=>({supported:true,expanded:false,restoring:false,mode:"max",max:900,reason:null,error:null});'),
             ("history", 368, 'this.expansion=()=>({supported:true,expanded:true,restoring:false,mode:"max",max:900,reason:null,error:null});'),
             ("history", 368, 'this.expansion=()=>({supported:true,expanded:true,restoring:false,error:"Restore failed"});'),
@@ -229,6 +230,8 @@ def main():
                         assert at("pr-remote-origin") is not None and at("pr-remote-upstream") is not None, "Each remote must be selectable"
                     assert at("open-github") < at("refresh"), "The GitHub button sits just before Refresh"
                     assert at("mode-history") is not None and at("mode-prs") is not None, "The toggle shows for a GitHub checkout"
+                if "this.fetching=true" in extra:
+                    assert 'text "Fetching remotes…"' in result.stdout, "Fetching state must show in the footer"
                 if "expansion=" in extra:
                     assert at("refresh") < at("expand"), "Expand must be the last control after Refresh"
                 if "expanded:false" in extra:

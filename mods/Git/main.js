@@ -111,6 +111,7 @@ export default class Git extends View {
     this.pending = null;
     this.busy = false;
     this.loading = false;
+    this.fetching = false;
     this.prLoading = false;
     this.handle = cx.focus_handle();
     this.scroll = { commits: VirtualListScrollHandle.new(), prs: VirtualListScrollHandle.new(), branches: VirtualListScrollHandle.new() };
@@ -125,7 +126,7 @@ export default class Git extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") this.handle.focus();
-        if (command === "refresh") this.refresh(cx, true);
+        if (command === "refresh") this.refresh(cx, { prs: true, fetch: true });
         if (["history", "prs", "branches"].includes(command)) this.setMode(command, cx);
         // Git.expand: the expand button's toggle, for keys and scripts. Docked copies only.
         if (command === "expand") this.toggleExpansion(cx);
@@ -150,6 +151,7 @@ export default class Git extends View {
     this.prRemote = null;
     this.prLoading = false;
     this.loading = false;
+    this.fetching = false;
     this.detailLoading = false;
     this.detailError = null;
     this.operationError = null;
@@ -162,14 +164,28 @@ export default class Git extends View {
     this.detail = null;
     this.limit = 150;
     this.prLimit = 50;
-    if (where.cwd) this.refresh(cx, true);
+    if (where.cwd) this.refresh(cx, { prs: true });
   }
-  refresh(cx, prs = false) {
+  refresh(cx, { prs = false, fetch = false } = {}) {
     if (this.busy || this.loading || !this.where.cwd) return;
     const epoch = this.epoch, client = this.client, limit = this.limit, all = this.all;
     this.loading = true;
+    this.fetching = fetch;
+    if (fetch) {
+      this.operationError = null;
+      this.notice = null;
+      cx.notify();
+    }
     cx.spawn(async cx => {
+      let fetchError = null;
       try {
+        if (fetch) {
+          try { await client.fetch(); }
+          catch (e) { fetchError = e.message; }
+          if (epoch !== this.epoch) return;
+          this.fetching = false;
+          cx.notify();
+        }
         const data = await client.snapshot(limit, all);
         if (epoch !== this.epoch) return;
         if (this.data && (this.data.branch !== data.branch || this.data.head !== data.head)) {
@@ -181,9 +197,10 @@ export default class Git extends View {
         this.data = data;
         this.graph = layoutLanes(data.commits);
         this.error = null;
+        if (fetchError) this.operationError = fetchError;
         this.updated = Date.now();
       } catch (e) { if (epoch === this.epoch) { this.error = e.message; this.pending = null; } }
-      finally { if (epoch === this.epoch) { this.loading = false; if (prs) this.loadPRs(cx); cx.notify(); } }
+      finally { if (epoch === this.epoch) { this.loading = false; this.fetching = false; if (prs) this.loadPRs(cx); cx.notify(); } }
     });
   }
   // The Pull requests tab shows only for a checkout that can have them: a remote
@@ -346,7 +363,7 @@ export default class Git extends View {
         this.pending = null;
         // Preserve operation errors while rereading the repository.
         const error = this.error;
-        this.refresh(cx, true);
+        this.refresh(cx, { prs: true });
         if (error) this.operationError = error;
         cx.notify();
       }
@@ -537,7 +554,7 @@ export default class Git extends View {
       .child(h_flex().gap(8).items_center()
         .child(this.copyErrorButton("pr-list", problem.raw || `${problem.title}\n${problem.detail}`))
         .when(Boolean(problem.retry), e => e.child(button("retry-pr", this.prLoading ? "Retrying…" : "Retry", cx => this.loadPRs(cx), { enabled: !this.prLoading })))
-        .when(!problem.retry, e => e.child(button("refresh-pr", "Refresh", cx => this.refresh(cx, true), { icon: "refresh", enabled: !this.loading && !this.busy, tooltip: "Read the remotes again" }))));
+        .when(!problem.retry, e => e.child(button("refresh-pr", "Refresh", cx => this.refresh(cx, { prs: true, fetch: true }), { icon: "refresh", enabled: !this.loading && !this.busy, tooltip: "Read the remotes again" }))));
   }
   branches() {
     const t = theme(), rows = this.branchRows();
@@ -720,7 +737,7 @@ export default class Git extends View {
       .child(h_flex().min_w(0).gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12).tooltip(title).child(title))
         .child(button("cancel-action", "Cancel", cx => { this.pending = null; cx.notify(); }, { small: true, enabled: !this.busy }))
-        .child(button("confirm-action", this.busy ? "Working…" : label, cx => this.perform(cx), { small: true, primary: true, enabled: !this.busy })))
+        .child(button("confirm-action", this.busy ? "Working…" : label, cx => this.perform(cx), { small: true, primary: true, enabled: !this.busy && !this.fetching })))
       .child(div().min_w(0).text_size(11).text_color(theme().muted).child(explanation));
   }
   // The list, and the details beside it (760px+) or below it, split by a draggable divider.
@@ -844,7 +861,7 @@ export default class Git extends View {
         .child(div().flex_1())
         .when(showFilter && width >= PR_FILTER_INLINE, e => e.child(this.prFilter()))
         .when(Boolean(repoUrl), e => e.child(button("open-github", "", cx => cx.open_url(repoUrl), { icon: "github", tooltip: `Open ${repoUrl.replace(/^https:\/\//, "")} on GitHub` })))
-        .child(button("refresh", "", cx => this.refresh(cx, true), { icon: "refresh", tooltip: "Refresh Git and pull requests", enabled: !this.loading && !this.prLoading && !this.busy }))
+        .child(button("refresh", "", cx => this.refresh(cx, { prs: true, fetch: true }), { icon: "refresh", tooltip: "Fetch remotes and refresh", enabled: !this.loading && !this.prLoading && !this.busy }))
         // Expand/Restore is the last control in the row, as in Codewalker.
         .when(Boolean(expand), e => e.child(expand)))
       // Row 2: the branch (switcher; repository in its tooltip) and what can move. The branch picker turns this row into its search field.
@@ -872,7 +889,7 @@ export default class Git extends View {
       .child(this.body(wide))
       .child(h_flex().h(26).flex_none().px(14).gap(8).items_center().border_t(1).border_color(t.border).text_size(11)
         .child(div().size(6).flex_none().rounded_full().bg(error ? t.blocked : this.loading || this.busy ? t.working : t.idle))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.busy ? "Git operation in progress…" : this.loading && !data ? "Reading repository…" : `${sync}${data?.upstream ? ` · ${data.ahead} ahead · ${data.behind} behind` : data ? " · not published" : ""}${this.where.on ? ` · ${this.where.on}` : ""}`))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.busy ? "Git operation in progress…" : this.fetching ? "Fetching remotes…" : this.loading && !data ? "Reading repository…" : `${sync}${data?.upstream ? ` · ${data.ahead} ahead · ${data.behind} behind` : data ? " · not published" : ""}${this.where.on ? ` · ${this.where.on}` : ""}`))
         .when(this.prLoading, e => e.child(secondary("Reading PRs…")))
         .when(this.mode === "prs" && !this.prLoading && Boolean(this.prMergedError), e => e.child(secondary("Some merged PRs did not load").tooltip(this.prMergedError))));
   }

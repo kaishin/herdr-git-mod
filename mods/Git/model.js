@@ -1,4 +1,5 @@
 export const READ = ["--no-optional-locks", "-c", "color.ui=false"];
+export const FETCH = ["-c", "color.ui=false", "fetch", "--all", "--prune", "--recurse-submodules=no"];
 export const COMMIT_FILES = 300;
 export const PR_FIELDS = "number,title,url,author,headRefName,headRefOid,baseRefName,state,isDraft,isCrossRepository,reviewDecision,updatedAt,statusCheckRollup";
 export const MERGED_PR_FIELDS = "number,title,url,author,headRefName,headRefOid,baseRefName,state,mergedAt,updatedAt";

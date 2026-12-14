@@ -389,3 +389,35 @@ test("merged PRs use merge date and include an older checkout without confusing 
   assert.deepEqual(await client.mergedPRs("review", snapshot), { recent: [], current: null });
   assert.equal(calls, before, "To review does not query merged PRs");
 });
+
+test("fetch updates remote refs, prunes deleted remote branches, allows no-remote checkouts, and blocks concurrent writes", async t => {
+  const f = await fixture(t); await f.commit("base");
+  await f.client.fetch();
+  const remote = join(f.dir, "remote.git"); assert.equal((await exec("git", ["init", "--bare", remote])).code, 0);
+  await f.git("remote", "add", "origin", remote);
+  await f.git("push", "-u", "origin", "main");
+  await f.git("push", "origin", "HEAD:refs/heads/ephemeral");
+  await f.client.fetch();
+  let snapshot = await f.client.snapshot();
+  assert.ok(snapshot.branches.some(b => b.name === "origin/ephemeral"));
+  assert.equal(snapshot.behind, 0);
+
+  const peer = join(f.dir, "peer");
+  assert.equal((await exec("git", ["clone", "-b", "main", remote, peer])).code, 0);
+  async function peerGit(...args) { const r = await exec("git", ["-c", "user.name=Peer", "-c", "user.email=peer@example.invalid", ...args], { cwd: peer }); assert.equal(r.code, 0, r.stderr); }
+  await writeFile(join(peer, "incoming"), "new"); await peerGit("add", "."); await peerGit("commit", "-m", "incoming"); await peerGit("push");
+  await peerGit("push", "origin", "--delete", "ephemeral");
+
+  await f.client.fetch();
+  snapshot = await f.client.snapshot();
+  assert.equal(snapshot.behind, 1);
+  assert.ok(!snapshot.branches.some(b => b.name === "origin/ephemeral"), "deleted remote branch is pruned");
+
+  let release;
+  const blocker = new Promise(resolve => { release = resolve; });
+  const slow = new GitClient(async () => { await blocker; return { code: 0, stdout: "", stderr: "" }; }, { cwd: f.cwd });
+  const first = slow.fetch();
+  await assert.rejects(slow.fetch(), /Another Git operation/);
+  release();
+  await first;
+});
